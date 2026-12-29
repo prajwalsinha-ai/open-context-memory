@@ -1,5 +1,7 @@
 # open-context-memory
 
+[![Listed in ToolIndex](https://toolindex.org/badges/toolindex.svg)](https://toolindex.org/)
+
 One memory for your AI agents and your team, self hosted and open source.
 
 Every AI tool starts from nothing. Claude Code forgets what Cursor decided, ChatGPT does not know what your team agreed yesterday, and you explain the same project again in every session. This gives all of them one shared memory: agents save what matters as they work, the next session reads a brief and picks up where the last one stopped, and your team reads the same memory in a web UI.
