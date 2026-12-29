@@ -12,9 +12,28 @@ This is an original implementation inspired by the public idea of shared agent m
 
 An engine is a memory with a purpose. Say in a sentence what it is for, one per project, client or team. Agents read the purpose to decide what belongs there, and walls between engines keep clients apart.
 
-Memories are typed: decision, note, person, customer, task, fact or file. Each one shows who saved it, with which tool, and keeps its full history. Saving the same title again merges into the existing memory instead of creating a duplicate. Related memories link to each other by shared terms.
+Memories are typed: decision, note, person, customer, task, fact or file. Each one shows who saved it, with which tool, and keeps its full history, so you can see how a decision changed and revert it. Saving the same title again merges into the existing memory instead of creating a duplicate, and saving something very close to an existing memory warns you about the near duplicate. Related memories link to each other by shared terms and by meaning. Memories can be pinned, archived, tagged and given an importance from 1 to 5.
 
-At session start an agent asks for a brief: the engine purpose, recent memories, and what changed since its last visit. Search ranks by relevance and names the engine every result came from. Ask answers in plain words and names its sources. Daily summaries roll into weekly and monthly ones.
+At session start an agent asks for a brief: the engine purpose, pinned memories, decisions, open tasks and what changed since its last visit. A digest rolls the same things up for a person. Daily summaries roll into weekly, monthly and yearly ones.
+
+## Search
+
+Search is hybrid. BM25 keyword ranking carries most of the weight, cosine similarity over embedding vectors carries the rest, and pinned or important memories get a small boost. Synonyms expand common terms, so searching for "db" can find the Postgres decision. Query syntax works too:
+
+```
+"grouped invoices" -old type:decision tag:billing by:Jon
+```
+
+Embeddings work offline by default through a deterministic local hashing embedder, no download and no key. To use a real embedding model, point it at any OpenAI-compatible endpoint and reindex:
+
+```bash
+export OCM_EMBEDDING_URL=https://api.openai.com/v1/embeddings
+export OCM_EMBEDDING_MODEL=text-embedding-3-small
+export OCM_EMBEDDING_KEY=...
+python app.py reindex
+```
+
+Ask answers in plain words, names its sources and reports a confidence score. It is extractive, it returns the matching memories rather than generating prose with a model.
 
 ## Run it
 
@@ -25,7 +44,7 @@ python app.py demo
 python app.py serve --port 8765
 ```
 
-Open http://localhost:8765 for the web UI: create engines, save memories, ask questions.
+Open http://localhost:8765 for the web UI: stats, engines, save and pin memories, ask, search, brief, digest, import a file, export in four formats.
 
 ## Connect your agents
 
@@ -35,44 +54,81 @@ MCP over stdio, for Claude Code, Cursor and anything that speaks MCP:
 claude mcp add open-context-memory -- python /path/to/app.py --db /path/to/memory.db mcp
 ```
 
-Tools: `list_engines`, `save_memory`, `search_memory`, `ask_memory`, `get_brief`.
+17 tools: `list_engines`, `create_engine`, `save_memory`, `search_memory`, `ask_memory`, `get_brief`, `get_digest`, `get_summary`, `get_memory`, `edit_memory`, `list_memories`, `linked_memories`, `similar_memories`, `memory_history`, `pin_memory`, `import_text`, `stats`. See [docs/mcp.md](docs/mcp.md).
 
-Or plain HTTP:
+Or plain HTTP, full reference in [docs/api.md](docs/api.md):
 
 ```bash
 curl -X POST localhost:8765/api/engines -d '{"name":"Invoicing","purpose":"Code, customers and decisions"}'
-curl -X POST localhost:8765/api/memories -d '{"engine":"Invoicing","title":"Retry cards three times","body":"Never retry a stolen card.","type":"decision","saved_by":"Jon","tool":"Cursor"}'
+curl -X POST localhost:8765/api/memories -d '{"engine":"Invoicing","title":"Retry cards three times","body":"Never retry a stolen card.","type":"decision","saved_by":"Jon","tool":"Cursor","tags":["billing"]}'
+curl "localhost:8765/api/search?q=db+choice"
 curl "localhost:8765/api/ask?q=card+retries"
 curl "localhost:8765/api/brief?engine=Invoicing"
-curl "localhost:8765/api/export?engine=Invoicing" -o export.zip
+curl "localhost:8765/api/export?engine=Invoicing&format=zip" -o export.zip
 ```
 
 ## Access control
 
-People get roles per engine: owner, admin, member, viewer. Agent connections get an API key scoped to chosen engines, each read only or read and save. Keys are stored hashed, shown once, and can be revoked. Send a key as the `X-Api-Key` header. Without a key the server runs in local mode for your own machine, so put it behind your own auth before exposing it to a network.
+People get roles per engine: viewer reads, member saves and edits, admin deletes memories and manages members and connections, owner deletes the engine. Users register with a password, stored with PBKDF2, and log in for a session token.
+
+Agent connections get an API key scoped to chosen engines, each read only or read and save, with optional expiry and rotation. Keys are stored hashed and shown once. Send a key as the `X-Api-Key` header, or a session as `Authorization: Bearer <token>`. Scoped callers only see their engines.
+
+Without a key the server runs in local mode for your own machine. Before exposing it to a network, require auth:
+
+```bash
+python app.py serve --port 8765 --require-auth
+# or: OCM_REQUIRE_AUTH=1 python app.py serve
+```
 
 ## Your data
 
-Export any engine as a ZIP of Markdown and JSON that opens without this tool. Import files or a whole ZIP of text files. Delete an engine and it is gone. Everything lives in one SQLite file you own.
+Import Markdown with front matter and `##` sections, JSON, CSV, plain text, or a whole ZIP. Export any engine as a ZIP of Markdown, JSON and CSV that opens without this tool, or as a single Markdown, CSV or JSON file. A ZIP export imports back with types, tags and pinned state intact. Backup and restore the whole database:
+
+```bash
+python app.py backup memory-backup.db
+python app.py --db restored.db restore memory-backup.db
+```
+
+Delete an engine and it is gone. Everything lives in one SQLite file you own. Sample files to import live in [examples/](examples/).
 
 ## CLI
 
 ```bash
 python app.py create-engine Invoicing "Code, customers and decisions"
-python app.py save Invoicing "Use Postgres" "For reporting queries" --type decision --by Jon --tool "Claude Code"
+python app.py save Invoicing "Use Postgres" "For reporting queries" --type decision --by Jon --tool "Claude Code" --tags database --pin
+python app.py search "which db did we pick"
 python app.py ask "What database do we use?"
 python app.py brief Invoicing
+python app.py digest Invoicing
+python app.py summary Invoicing --period week
+python app.py stats
+python app.py import Invoicing examples/decisions.md
 python app.py export Invoicing --out export.zip
+python app.py create-user priya "a long password"
+python app.py create-connection Cursor "Invoicing:write,Personal:read"
+python app.py health
 ```
+
+## Layout
+
+- `engine.py` core engine: engines, memories, history, links, users, keys, backup
+- `app.py` CLI, HTTP API, MCP transport
+- `ocm/text.py` tokenising, stemming, synonyms, query syntax, chunking
+- `ocm/embeddings.py` local hashing embedder plus optional remote provider
+- `ocm/search.py` hybrid BM25 and vector ranking
+- `ocm/auth.py` password hashing, sessions, role matrix
+- `ocm/importers.py` and `ocm/exporters.py` Markdown, JSON, CSV in and out
+- `ocm/summaries.py` period summaries, digest, top terms
+- `ocm/mcp_tools.py` the 17 MCP tools, `ocm/ui.py` the web UI
 
 ## Honest limits
 
-Search is keyword ranking, not embeddings, so it matches words rather than meaning. Ask is extractive: it returns the matching memories with sources instead of generating prose with a model. Summaries are assembled from what was saved, not written by an LLM. There is no hosted sign in, billing or multi tenant isolation; this is one self hosted instance for you and your team. File import keeps text files, binary files in a ZIP are skipped.
+The default embedder is deterministic hashing over words and character n-grams, not a neural model, so meaning matching is approximate until you plug in a real embedding endpoint. Ask is extractive and summaries are assembled from what was saved, neither is written by an LLM. There is no hosted sign in, billing or multi tenant isolation; this is one self hosted instance for you and your team, so run it behind your own TLS if you expose it. File import keeps text formats, binary files in a ZIP are skipped and reported.
 
 ## Tests
 
 ```bash
-python -m pytest test_engine.py -v
+python -m pytest -v
 ```
 
-Eight tests cover save, search, ask, brief, duplicate merging, history, links, move, roles, scoped keys and revocation, ZIP import and export, the MCP tools, the HTTP API and UI, and the CLI demo.
+80 tests cover save, search, synonyms, query syntax, embeddings, ask, brief, digest, summaries, duplicate merging, near duplicates, history and revert, links and graph neighbours, move and copy, pin and archive, roles, users and sessions, scoped keys with expiry and rotation, Markdown, JSON and CSV import, ZIP round trip restore, backup and restore, the MCP tools, the HTTP API with key and session auth, the UI, and the CLI.
