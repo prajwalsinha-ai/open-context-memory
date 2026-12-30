@@ -51,7 +51,8 @@ Open http://localhost:8765 for the web UI: stats, engines, save and pin memories
 MCP over stdio, for Claude Code, Cursor and anything that speaks MCP:
 
 ```bash
-claude mcp add open-context-memory -- python /path/to/app.py --db /path/to/memory.db mcp
+pip install git+https://github.com/prajwalsinha-ai/open-context-memory.git
+claude mcp add open-context-memory -- open-context-memory --db /path/to/memory.db mcp
 ```
 
 17 tools: `list_engines`, `create_engine`, `save_memory`, `search_memory`, `ask_memory`, `get_brief`, `get_digest`, `get_summary`, `get_memory`, `edit_memory`, `list_memories`, `linked_memories`, `similar_memories`, `memory_history`, `pin_memory`, `import_text`, `stats`. See [docs/mcp.md](docs/mcp.md).
