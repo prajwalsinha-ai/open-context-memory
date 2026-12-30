@@ -3,7 +3,8 @@
 Stdio server for Claude Code, Cursor and anything that speaks MCP:
 
 ```bash
-claude mcp add open-context-memory -- python /path/to/app.py --db /path/to/memory.db mcp
+pip install git+https://github.com/prajwalsinha-ai/open-context-memory.git
+claude mcp add open-context-memory -- open-context-memory --db /path/to/memory.db mcp
 ```
 
 Tools: `list_engines`, `create_engine`, `save_memory`, `search_memory`,
